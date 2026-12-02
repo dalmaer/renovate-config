@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Shared four-lane Renovate preset: one PR per lane, 3-day release cooldown, automerge for patch/minor and lockfile maintenance, human review for majors and Node.",
+  "description": "Shared four-lane Renovate preset: one PR per lane, 3-day release cooldown, automerge for patch/minor and lockfile maintenance, human review for majors and Node. Lock-file maintenance skips the release cooldown: it always pulls in something newer than 3 days, so its stability check never passed and it never merged.",
   "extends": [
     "config:recommended"
   ],
@@ -33,7 +33,8 @@
       "before 6am on monday"
     ],
     "automerge": true,
-    "automergeType": "pr"
+    "automergeType": "pr",
+    "minimumReleaseAge": null
   },
   "vulnerabilityAlerts": {
     "enabled": true,
