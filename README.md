@@ -35,3 +35,11 @@ Set a local timezone (defaults to UTC) or ignore internal workspace packages in 
   ]
 }
 ```
+
+## Exact apps: lockfile repair
+
+Exact apps link their `@exact/*` packages with `file:` paths into a pinned Exact checkout outside the repository, which Renovate's clean clone doesn't have. So Renovate can't refresh `bun.lock` or `package-lock.json`: it leaves them stale, empties their `@exact` entries, or fails `renovate/artifacts`.
+
+`.github/workflows/exact-lockfile.yml` is a reusable workflow that fixes this on each Renovate PR. It checks out Exact at the commit in the app's `exact.json`, at the path `package.json`'s links expect, refreshes the lockfiles, and commits them to the PR. It runs again after every rebase and commits only when something changed. The comment at the top of the file shows the caller to add to an app. The preset lists the Actions bot in `gitIgnoredAuthors`, so Renovate keeps rebasing and automerging a branch the workflow has committed to.
+
+`ignorePaths` also skips `**/vendor/**`: vendored code (such as ledger-look) is refreshed only by its own sync script. A repository that sets its own `ignorePaths` replaces this list, so it should repeat these entries.

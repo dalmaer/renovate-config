@@ -25,7 +25,8 @@
   "prConcurrentLimit": 4,
   "ignorePaths": [
     "**/node_modules/**",
-    "**/fixtures/**"
+    "**/fixtures/**",
+    "**/vendor/**"
   ],
   "lockFileMaintenance": {
     "enabled": true,
@@ -111,5 +112,8 @@
       "automerge": false,
       "separateMajorMinor": false
     }
+  ],
+  "gitIgnoredAuthors": [
+    "41898282+github-actions[bot]@users.noreply.github.com"
   ]
 }
