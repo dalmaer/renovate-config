@@ -16,9 +16,11 @@
 # to.
 #
 # A push made with GITHUB_TOKEN doesn't start the app's own checks, so pass
-# `check-workflow` (the app's check workflow file, which must accept
-# workflow_dispatch) and this workflow dispatches it on the branch after its
-# commit. Required status checks match by name, so that run counts.
+# `check-workflow`: every workflow whose checks the app requires, space-separated
+# (each must accept workflow_dispatch). This workflow dispatches them on the
+# branch after its commit; required status checks match by name, so those runs
+# count. GitHub also starts the pull_request runs for the bot's push, but holds
+# them as "action_required"; they hold no check runs, so they block nothing.
 #
 # Caller (in the app, e.g. .github/workflows/renovate-lockfiles.yml):
 #
@@ -34,7 +36,7 @@
 #       if: startsWith(github.head_ref, 'renovate/')
 #       uses: dalmaer/renovate-config/.github/workflows/exact-lockfile.yml@<commit>
 #       with:
-#         check-workflow: check.yml
+#         check-workflow: check.yml screens.yml
 name: exact lockfile repair
 on:
   workflow_call:
@@ -44,7 +46,7 @@ on:
         type: string
         default: exact.json
       check-workflow:
-        description: The app's check workflow file to dispatch after a commit, e.g. check.yml. Empty dispatches nothing.
+        description: The app's required check workflow files to dispatch after a commit, space-separated, e.g. "check.yml screens.yml". Empty dispatches nothing.
         type: string
         default: ""
       bun-version:
@@ -133,4 +135,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_WORKFLOW: ${{ inputs.check-workflow }}
-        run: gh workflow run "$CHECK_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_HEAD_REF"
+        run: |
+          set -eu
+          for w in $CHECK_WORKFLOW; do gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_HEAD_REF"; echo "exact-lockfile: dispatched $w"; done
