@@ -1,0 +1,135 @@
+# Repairs the lockfiles on a Renovate PR in an Exact app.
+#
+# Exact apps depend on their @exact/* packages through file: links into a
+# folder outside the repository: the pinned Exact checkout (.exact/checkout in
+# some apps, ../exact-pins/<short sha> in others). Renovate's clean clone has
+# no such folder, so it can't refresh bun.lock or package-lock.json: the
+# lockfile is left stale, has its @exact entries emptied, or fails
+# renovate/artifacts. This workflow puts Exact, at the commit the app pins in
+# exact.json, where package.json's file: links expect it; refreshes the
+# lockfiles; and commits them to the PR's branch.
+#
+# It runs again after every Renovate rebase (the caller's pull_request
+# synchronize), and commits only when a lockfile actually changed, so it can't
+# loop. The shared preset lists the Actions bot in gitIgnoredAuthors, so
+# Renovate keeps rebasing and automerging a branch this workflow has committed
+# to.
+#
+# A push made with GITHUB_TOKEN doesn't start the app's own checks, so pass
+# `check-workflow` (the app's check workflow file, which must accept
+# workflow_dispatch) and this workflow dispatches it on the branch after its
+# commit. Required status checks match by name, so that run counts.
+#
+# Caller (in the app, e.g. .github/workflows/renovate-lockfiles.yml):
+#
+#   name: renovate lockfiles
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened]
+#   permissions:
+#     contents: write
+#     actions: write
+#   jobs:
+#     lockfiles:
+#       if: startsWith(github.head_ref, 'renovate/')
+#       uses: dalmaer/renovate-config/.github/workflows/exact-lockfile.yml@<commit>
+#       with:
+#         check-workflow: check.yml
+name: exact lockfile repair
+on:
+  workflow_call:
+    inputs:
+      exact-json:
+        description: The app's Exact pin file (repository and commit).
+        type: string
+        default: exact.json
+      check-workflow:
+        description: The app's check workflow file to dispatch after a commit, e.g. check.yml. Empty dispatches nothing.
+        type: string
+        default: ""
+      bun-version:
+        description: Bun version for `bun install --lockfile-only`.
+        type: string
+        default: latest
+      node-version:
+        description: Node version for `npm install --package-lock-only`.
+        type: string
+        default: lts/*
+permissions:
+  contents: write
+  actions: write
+jobs:
+  lockfiles:
+    # Only Renovate's own branches in this repository: never a fork, never a person's branch.
+    if: startsWith(github.head_ref, 'renovate/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency:
+      group: exact-lockfile-${{ github.head_ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          path: app
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ inputs.bun-version }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Put Exact where package.json's file links expect it
+        working-directory: app
+        env:
+          EXACT_JSON: ${{ inputs.exact-json }}
+        run: |
+          set -eu
+          repo=$(node -p 'require(process.env.EXACT_JSON.startsWith("/") ? process.env.EXACT_JSON : "./" + process.env.EXACT_JSON).repository')
+          commit=$(node -p 'require(process.env.EXACT_JSON.startsWith("/") ? process.env.EXACT_JSON : "./" + process.env.EXACT_JSON).commit')
+          case "$commit" in *[!0-9a-f]*|"") echo "exact-lockfile: $EXACT_JSON has no commit sha" >&2; exit 1 ;; esac
+          exact="$RUNNER_TEMP/exact"
+          git init -q "$exact"
+          git -C "$exact" fetch -q --depth 1 "$repo" "$commit"
+          git -C "$exact" checkout -q FETCH_HEAD
+          # Each @exact/* file: link names <root>/packages/<name>; link every distinct root to the checkout.
+          node -e '
+            const p = require("./package.json"), roots = new Set();
+            for (const f of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"])
+              for (const [n, s] of Object.entries(p[f] ?? {}))
+                if (n.startsWith("@exact/") && typeof s === "string" && s.startsWith("file:")) {
+                  const m = s.slice(5).replace(/\/+$/, "").match(/^(.*)\/packages\/[^/]+$/);
+                  if (!m) { console.error(`exact-lockfile: ${n} -> ${s} is not <root>/packages/<name>`); process.exit(1); }
+                  roots.add(m[1]);
+                }
+            for (const r of roots) console.log(r);
+          ' > "$RUNNER_TEMP/exact-roots"
+          if [ ! -s "$RUNNER_TEMP/exact-roots" ]; then echo "exact-lockfile: no @exact file: links, nothing to place"; exit 0; fi
+          while read -r root; do
+            [ -e "$root" ] && { echo "exact-lockfile: $root already exists in the checkout" >&2; exit 1; }
+            mkdir -p "$(dirname "$root")"
+            ln -s "$exact" "$root"
+            echo "exact-lockfile: $root -> Exact $commit"
+          done < "$RUNNER_TEMP/exact-roots"
+      - name: Refresh the lockfiles
+        working-directory: app
+        run: |
+          set -eu
+          if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --lockfile-only --ignore-scripts; fi
+          if [ -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts --no-audit --no-fund; fi
+      - name: Commit changed lockfiles
+        id: commit
+        working-directory: app
+        run: |
+          set -eu
+          git add -- bun.lock bun.lockb package-lock.json 2>/dev/null || true
+          if git diff --cached --quiet; then echo "exact-lockfile: lockfiles already current"; echo "pushed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git diff --cached --stat
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Refresh lockfiles against the pinned Exact checkout"
+          git push -q origin "HEAD:${GITHUB_HEAD_REF}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      - name: Run the app's checks on the new commit
+        if: steps.commit.outputs.pushed == 'true' && inputs.check-workflow != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_WORKFLOW: ${{ inputs.check-workflow }}
+        run: gh workflow run "$CHECK_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_HEAD_REF"
