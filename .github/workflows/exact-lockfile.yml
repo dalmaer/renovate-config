@@ -120,7 +120,8 @@ jobs:
         working-directory: app
         run: |
           set -eu
-          git add -- bun.lock bun.lockb package-lock.json 2>/dev/null || true
+          # Stage only the lockfiles this app has: git add fails outright on a missing path.
+          for f in bun.lock bun.lockb package-lock.json; do [ -f "$f" ] && git add -- "$f"; done
           if git diff --cached --quiet; then echo "exact-lockfile: lockfiles already current"; echo "pushed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --cached --stat
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
