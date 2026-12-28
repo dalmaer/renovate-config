@@ -20,7 +20,8 @@
 # (each must accept workflow_dispatch). This workflow dispatches them on the
 # branch after its commit. Under classic branch protection, required status
 # checks match by name, so those dispatched runs count (watchlist#21 shows this).
-# Repository rulesets may not count them, so check before relying on that.
+# Branch rulesets do not: GitHub doesn't evaluate checks from workflow_dispatch
+# jobs there, so an app on rulesets needs another way to rerun its checks.
 # GitHub also starts the pull_request runs for the bot's push, but holds them as
 # "action_required"; they hold no check runs, so they block nothing.
 #
