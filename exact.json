@@ -1,0 +1,8 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "For Exact apps, alongside the default preset. Exact apps link @exact/* with file: paths into a pinned Exact checkout that Renovate's clone doesn't have, so Renovate's own bun.lock and package-lock.json updates fail renovate/artifacts, and Renovate won't automerge a branch with artifact errors. The exact-lockfile workflow keeps the lockfiles instead. skipArtifactsUpdate is set for the whole repository, not in a package rule, because Renovate skips artifacts on a grouped branch only when every update in it opts in, and the patch-minor lane mixes Actions and npm updates. Lock-file maintenance is off: with artifacts skipped it has nothing to do.",
+  "skipArtifactsUpdate": true,
+  "lockFileMaintenance": {
+    "enabled": false
+  }
+}
