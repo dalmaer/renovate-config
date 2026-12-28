@@ -40,12 +40,29 @@
 #       uses: dalmaer/renovate-config/.github/workflows/exact-lockfile.yml@<commit>
 #       with:
 #         check-workflow: check.yml screens.yml
+#
+# An app that isn't at the repository root passes `app-dir` (the folder with its
+# package.json, exact.json and bun.lock), and any other folders whose
+# package-lock.json should be refreshed in `npm-dirs`, e.g. for an app in app/
+# and a website in web/, with a package-lock.json at the root as well:
+#
+#       with:
+#         app-dir: app
+#         npm-dirs: . web
 name: exact lockfile repair
 on:
   workflow_call:
     inputs:
+      app-dir:
+        description: The folder, relative to the repository root, holding the app's package.json, exact.json and bun.lock or package-lock.json. "." is the root.
+        type: string
+        default: "."
+      npm-dirs:
+        description: Other folders, relative to the repository root and space-separated, whose package-lock.json is refreshed too, e.g. ". web". Each must have a package-lock.json. Empty adds none.
+        type: string
+        default: ""
       exact-json:
-        description: The app's Exact pin file (repository and commit).
+        description: The app's Exact pin file (repository and commit), relative to app-dir.
         type: string
         default: exact.json
       check-workflow:
@@ -82,12 +99,35 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
+      - name: Check the folders
+        working-directory: app
+        env:
+          APP_DIR: ${{ inputs.app-dir }}
+          NPM_DIRS: ${{ inputs.npm-dirs }}
+        run: |
+          set -euf
+          # Each folder must be a plain relative path to a folder inside this checkout.
+          top=$(pwd -P)
+          for d in "$APP_DIR" $NPM_DIRS; do
+            case "$d" in
+              ""|/*|..|../*|*/..|*/../*) echo "exact-lockfile: folder '$d' must be relative and inside the repository" >&2; exit 1 ;;
+            esac
+            case "$d" in *[!A-Za-z0-9._/-]*) echo "exact-lockfile: folder '$d' has characters other than letters, digits, '.', '_', '-' and '/'" >&2; exit 1 ;; esac
+            [ -d "$d" ] || { echo "exact-lockfile: folder '$d' doesn't exist" >&2; exit 1; }
+            real=$(cd "$d" && pwd -P)
+            case "$real/" in "$top"/*) ;; *) echo "exact-lockfile: folder '$d' resolves outside the repository" >&2; exit 1 ;; esac
+          done
+          for d in $NPM_DIRS; do
+            [ -f "$d/package-lock.json" ] || { echo "exact-lockfile: npm-dirs folder '$d' has no package-lock.json" >&2; exit 1; }
+          done
       - name: Put Exact where package.json's file links expect it
         working-directory: app
         env:
+          APP_DIR: ${{ inputs.app-dir }}
           EXACT_JSON: ${{ inputs.exact-json }}
         run: |
-          set -eu
+          set -euf
+          cd "$APP_DIR"
           repo=$(node -p 'require(process.env.EXACT_JSON.startsWith("/") ? process.env.EXACT_JSON : "./" + process.env.EXACT_JSON).repository')
           commit=$(node -p 'require(process.env.EXACT_JSON.startsWith("/") ? process.env.EXACT_JSON : "./" + process.env.EXACT_JSON).commit')
           case "$commit" in *[!0-9a-f]*|"") echo "exact-lockfile: $EXACT_JSON has no commit sha" >&2; exit 1 ;; esac
@@ -116,17 +156,34 @@ jobs:
           done < "$RUNNER_TEMP/exact-roots"
       - name: Refresh the lockfiles
         working-directory: app
+        env:
+          APP_DIR: ${{ inputs.app-dir }}
+          NPM_DIRS: ${{ inputs.npm-dirs }}
         run: |
-          set -eu
+          set -euf
+          top=$(pwd -P)
+          app=$(cd "$APP_DIR" && pwd -P)
+          cd "$app"
           if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --lockfile-only --ignore-scripts; fi
           if [ -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts --no-audit --no-fund; fi
+          for d in $NPM_DIRS; do
+            dir=$(cd "$top/$d" && pwd -P)
+            # The app folder's own package-lock.json was refreshed above.
+            [ "$dir" = "$app" ] && continue
+            echo "exact-lockfile: refreshing $d/package-lock.json"
+            (cd "$dir" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          done
       - name: Commit changed lockfiles
         id: commit
         working-directory: app
+        env:
+          APP_DIR: ${{ inputs.app-dir }}
+          NPM_DIRS: ${{ inputs.npm-dirs }}
         run: |
-          set -eu
+          set -euf
           # Stage only the lockfiles this app has: git add fails outright on a missing path.
-          for f in bun.lock bun.lockb package-lock.json; do if [ -f "$f" ]; then git add -- "$f"; fi; done
+          for f in bun.lock bun.lockb package-lock.json; do if [ -f "$APP_DIR/$f" ]; then git add -- "$APP_DIR/$f"; fi; done
+          for d in $NPM_DIRS; do git add -- "$d/package-lock.json"; done
           if git diff --cached --quiet; then echo "exact-lockfile: lockfiles already current"; echo "pushed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --cached --stat
           # The commit this run checked out: push only if the branch is still there.
@@ -141,5 +198,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECK_WORKFLOW: ${{ inputs.check-workflow }}
         run: |
-          set -eu
+          set -euf
           for w in $CHECK_WORKFLOW; do gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_HEAD_REF"; echo "exact-lockfile: dispatched $w"; done
