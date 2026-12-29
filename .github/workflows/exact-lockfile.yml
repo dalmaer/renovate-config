@@ -18,12 +18,14 @@
 # A push made with GITHUB_TOKEN doesn't start the app's own checks, so pass
 # `check-workflow`: every workflow whose checks the app requires, space-separated
 # (each must accept workflow_dispatch). This workflow dispatches them on the
-# branch after its commit. Under classic branch protection, required status
-# checks match by name, so those dispatched runs count (watchlist#21 shows this).
-# Branch rulesets do not: GitHub doesn't evaluate checks from workflow_dispatch
-# jobs there, so an app on rulesets needs another way to rerun its checks.
-# GitHub also starts the pull_request runs for the bot's push, but holds them as
-# "action_required"; they hold no check runs, so they block nothing.
+# branch after its commit. Those dispatched runs don't satisfy the PR's
+# required checks, under classic branch protection or rulesets: on watchlist#21
+# (12fc9b7) the dispatched check and screens passed, but the PR's check rollup
+# listed neither and stayed BLOCKED. GitHub also starts the pull_request runs
+# for the bot's push, but holds them as "action_required", and only those
+# report on the PR. So a refreshed PR merges only after a person approves the
+# held runs, or after the push is made with a GitHub App or fine-grained token
+# instead of GITHUB_TOKEN.
 #
 # Caller (in the app, e.g. .github/workflows/renovate-lockfiles.yml):
 #
